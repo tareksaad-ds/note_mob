@@ -1,0 +1,7 @@
+node_modules
+android
+ios
+vendor
+coverage
+package-lock.json
+Gemfile.lock

@@ -1,0 +1,215 @@
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useCallback, useMemo, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createNote, deleteNote, getNotes } from '../data/notesStore';
+import { Note } from '../data/notes';
+import colors from '../theme/colors';
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatDate(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function NotesListScreen() {
+  const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [query, setQuery] = useState('');
+
+  const loadNotes = useCallback(() => {
+    getNotes().then(all => {
+      setNotes([...all].sort((a, b) => b.updatedAt - a.updatedAt));
+    });
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadNotes();
+    }, [loadNotes]),
+  );
+
+  const filteredNotes = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return notes;
+    return notes.filter(
+      note =>
+        note.title.toLowerCase().includes(q) ||
+        stripHtml(note.content).toLowerCase().includes(q),
+    );
+  }, [notes, query]);
+
+  const handleCreate = async () => {
+    const note = await createNote();
+    navigation.navigate('Editor', { noteId: note.id });
+  };
+
+  const handleDelete = (note: Note) => {
+    Alert.alert('Delete Note', `Delete "${note.title || 'Untitled'}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteNote(note.id);
+          loadNotes();
+        },
+      },
+    ]);
+  };
+
+  return (
+    <View style={styles.screen}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+        <Text style={styles.headerTitle}>Notes</Text>
+        <TouchableOpacity
+          onPress={handleCreate}
+          style={styles.addButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.addIcon}>+</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TextInput
+        style={styles.search}
+        placeholder="Search notes"
+        placeholderTextColor={colors.textMuted}
+        value={query}
+        onChangeText={setQuery}
+        clearButtonMode="while-editing"
+      />
+
+      <FlatList
+        data={filteredNotes}
+        keyExtractor={item => item.id}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyText}>
+              {query ? 'No matching notes' : 'No notes yet — tap + to create one'}
+            </Text>
+          </View>
+        }
+        renderItem={({ item }) => (
+          <TouchableOpacity
+            style={styles.card}
+            onPress={() =>
+              navigation.navigate('Editor', { noteId: item.id })
+            }
+            onLongPress={() => handleDelete(item)}
+          >
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {item.title || 'Untitled'}
+            </Text>
+            <Text style={styles.cardDate}>{formatDate(item.updatedAt)}</Text>
+            <Text style={styles.cardPreview} numberOfLines={2}>
+              {stripHtml(item.content) || 'No additional text'}
+            </Text>
+          </TouchableOpacity>
+        )}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  headerTitle: {
+    fontSize: 28,
+    fontWeight: 'bold',
+    color: colors.text,
+  },
+  addButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addIcon: {
+    fontSize: 22,
+    lineHeight: 24,
+    color: colors.background,
+    fontWeight: '600',
+  },
+  search: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    height: 40,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    color: colors.text,
+  },
+  listContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 14,
+    marginBottom: 12,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
+    marginBottom: 4,
+  },
+  cardDate: {
+    fontSize: 12,
+    color: colors.primary,
+    marginBottom: 6,
+  },
+  cardPreview: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.textMuted,
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 60,
+  },
+  emptyText: {
+    fontSize: 14,
+    color: colors.textMuted,
+  },
+});
+
+export default NotesListScreen;
