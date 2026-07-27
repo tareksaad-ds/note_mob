@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Note } from './notes';
+import { EditorType, Note } from './notes';
 
 const STORAGE_KEY = 'notes';
 
@@ -19,6 +19,7 @@ async function readAll(): Promise<Note[]> {
         id: generateId(),
         title: 'My First Note',
         content: SEED_NOTE_CONTENT,
+        editorType: 'pell',
         createdAt: now,
         updatedAt: now,
       },
@@ -26,11 +27,23 @@ async function readAll(): Promise<Note[]> {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
     return seeded;
   }
-  return JSON.parse(raw) as Note[];
+  // Notes saved before the editor picker existed don't have `editorType` yet.
+  const parsed = JSON.parse(raw) as Array<Omit<Note, 'editorType'> & { editorType?: EditorType }>;
+  return parsed.map(note => ({
+    ...note,
+    editorType: note.editorType ?? 'pell',
+  }));
 }
 
 async function writeAll(notes: Note[]): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+  const payload = JSON.stringify(notes);
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, payload);
+  } catch {
+    // The native write can fail transiently (e.g. the app is backgrounded
+    // mid-write); one retry clears this in practice without bothering the user.
+    await AsyncStorage.setItem(STORAGE_KEY, payload);
+  }
 }
 
 export async function getNotes(): Promise<Note[]> {
@@ -58,12 +71,13 @@ export async function deleteNote(id: string): Promise<void> {
   await writeAll(notes.filter(n => n.id !== id));
 }
 
-export async function createNote(): Promise<Note> {
+export async function createNote(editorType: EditorType = 'pell'): Promise<Note> {
   const now = Date.now();
   const note: Note = {
     id: generateId(),
     title: '',
     content: '',
+    editorType,
     createdAt: now,
     updatedAt: now,
   };

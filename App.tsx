@@ -5,16 +5,19 @@
  * @format
  */
 
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { StatusBar } from 'react-native';
+import { StatusBar, StyleSheet } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import EditorScreen from './src/screens/EditorScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import NotesListScreen from './src/screens/NotesListScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
+import TenTapEditorScreen from './src/screens/TenTapEditorScreen';
 import colors from './src/theme/colors';
 
 const Tab = createBottomTabNavigator();
@@ -25,6 +28,7 @@ function NotesStackNavigator() {
     <NotesStack.Navigator screenOptions={{ headerShown: false }}>
       <NotesStack.Screen name="NotesList" component={NotesListScreen} />
       <NotesStack.Screen name="Editor" component={EditorScreen} />
+      <NotesStack.Screen name="TenTapEditor" component={TenTapEditorScreen} />
     </NotesStack.Navigator>
   );
 }
@@ -75,40 +79,50 @@ const navigationTheme = {
 
 function App() {
   return (
-    <SafeAreaProvider>
-      <StatusBar barStyle="light-content" />
-      <NavigationContainer theme={navigationTheme}>
-        <Tab.Navigator
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.surface },
-            headerTitleStyle: { color: colors.text },
-            tabBarStyle: {
-              backgroundColor: colors.surface,
-              borderTopColor: colors.border,
-            },
-            tabBarActiveTintColor: colors.primary,
-            tabBarInactiveTintColor: colors.textMuted,
-          }}
-        >
-          <Tab.Screen
-            name="Home"
-            component={HomeScreen}
-            options={{ tabBarIcon: HomeTabIcon }}
-          />
-          <Tab.Screen
-            name="Notes"
-            component={NotesStackNavigator}
-            options={{ headerShown: false, tabBarIcon: NotesTabIcon }}
-          />
-          <Tab.Screen
-            name="Profile"
-            component={ProfileScreen}
-            options={{ tabBarIcon: ProfileTabIcon }}
-          />
-        </Tab.Navigator>
-      </NavigationContainer>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <StatusBar barStyle="light-content" />
+        <BottomSheetModalProvider>
+          <NavigationContainer theme={navigationTheme}>
+            <Tab.Navigator
+              screenOptions={{
+                headerStyle: { backgroundColor: colors.surface },
+                headerTitleStyle: { color: colors.text },
+                tabBarStyle: {
+                  backgroundColor: colors.surface,
+                  borderTopColor: colors.border,
+                },
+                tabBarActiveTintColor: colors.primary,
+                tabBarInactiveTintColor: colors.textMuted,
+              }}
+            >
+              <Tab.Screen
+                name="Home"
+                component={HomeScreen}
+                options={{ tabBarIcon: HomeTabIcon }}
+              />
+              <Tab.Screen
+                name="Notes"
+                component={NotesStackNavigator}
+                options={{ headerShown: false, tabBarIcon: NotesTabIcon }}
+              />
+              <Tab.Screen
+                name="Profile"
+                component={ProfileScreen}
+                options={{ tabBarIcon: ProfileTabIcon }}
+              />
+            </Tab.Navigator>
+          </NavigationContainer>
+        </BottomSheetModalProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+});
 
 export default App;

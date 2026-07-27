@@ -1,8 +1,18 @@
+import {
+  BottomSheetModal,
+  BottomSheetScrollView,
+  BottomSheetTextInput,
+  BottomSheetView,
+  type BottomSheetScrollViewMethods,
+} from '@gorhom/bottom-sheet';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -23,8 +33,38 @@ const HEADER_HEIGHT = 56;
 const TOOLBAR_HEIGHT = 50;
 const AUTOSAVE_DELAY = 800;
 const SAVED_LABEL_DURATION = 1500;
+const FAKE_AI_SENTENCE =
+  'Now you added a new sentence using fake ai thank you hehehe';
+const MAX_TABLE_SIZE = 20;
+const SAMPLE_IMAGE_URI =
+  Image.resolveAssetSource(require('../assets/sample-image.png')).uri;
+const CHAT_SNAP_POINTS = ['60%', '90%'];
+const FAKE_BOT_REPLIES = [
+  "That's a great point! (I'm just a fake bot for now)",
+  "Noted! Let me know if you need anything else — still fake, though.",
+  "Interesting! I'll pretend to think about that.",
+  'Got it — added to my imaginary knowledge base.',
+];
 
-type SaveState = 'idle' | 'saving' | 'saved';
+const HEADING_OPTIONS: { label: string; action: string }[] = [
+  { label: 'Paragraph', action: actions.setParagraph },
+  { label: 'Heading 1', action: actions.heading1 },
+  { label: 'Heading 2', action: actions.heading2 },
+  { label: 'Heading 3', action: actions.heading3 },
+];
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+type ChatMessage = { id: string; text: string; sender: 'user' | 'bot' };
+
+function buildTableHtml(rows: number, columns: number): string {
+  const cell = '<td>&nbsp;</td>';
+  const row = `<tr>${cell.repeat(columns)}</tr>`;
+  return `<table border="1"><tbody>${row.repeat(rows)}</tbody></table><p></p>`;
+}
+
+function generateMessageId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function EditorScreen() {
   const navigation = useNavigation();
@@ -37,6 +77,18 @@ function EditorScreen() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [tablePopupVisible, setTablePopupVisible] = useState(false);
+  const [tableRows, setTableRows] = useState('2');
+  const [tableColumns, setTableColumns] = useState('2');
+  const [headingMenuVisible, setHeadingMenuVisible] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+    {
+      id: 'welcome',
+      text: "Hi! I'm a fake bot for now — ask me anything (I won't really understand).",
+      sender: 'bot',
+    },
+  ]);
+  const [chatInput, setChatInput] = useState('');
 
   const noteRef = useRef<Note | null>(null);
   const titleRef = useRef('');
@@ -44,6 +96,8 @@ function EditorScreen() {
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedLabelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const chatSheetRef = useRef<BottomSheetModal>(null);
+  const chatScrollRef = useRef<BottomSheetScrollViewMethods>(null);
 
   useEffect(() => {
     getNote(noteId).then(loaded => {
@@ -65,6 +119,10 @@ function EditorScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    chatScrollRef.current?.scrollToEnd({ animated: true });
+  }, [chatMessages]);
+
   const flushSave = useCallback(async () => {
     if (autosaveTimer.current) {
       clearTimeout(autosaveTimer.current);
@@ -79,7 +137,13 @@ function EditorScreen() {
     };
     noteRef.current = updated;
     if (mountedRef.current) setSaveState('saving');
-    await saveNote(updated);
+    try {
+      await saveNote(updated);
+    } catch (error) {
+      console.warn('Failed to save note', error);
+      if (mountedRef.current) setSaveState('error');
+      return;
+    }
     if (!mountedRef.current) return;
     setSaveState('saved');
     if (savedLabelTimer.current) clearTimeout(savedLabelTimer.current);
@@ -110,6 +174,45 @@ function EditorScreen() {
     if (navigation.canGoBack()) {
       navigation.goBack();
     }
+  };
+
+  const handleInsertFakeSentence = () => {
+    richText.current?.insertHTML(`<p>${FAKE_AI_SENTENCE}</p>`);
+  };
+
+  const handleCreateTable = () => {
+    const rows = Math.min(Math.max(parseInt(tableRows, 10) || 1, 1), MAX_TABLE_SIZE);
+    const columns = Math.min(Math.max(parseInt(tableColumns, 10) || 1, 1), MAX_TABLE_SIZE);
+    richText.current?.insertHTML(buildTableHtml(rows, columns));
+    setTablePopupVisible(false);
+  };
+
+  const handleSelectHeading = (action: string) => {
+    richText.current?.sendAction(action, 'result');
+    setHeadingMenuVisible(false);
+  };
+
+  const handleInsertImage = () => {
+    richText.current?.insertImage(SAMPLE_IMAGE_URI);
+  };
+
+  const handleOpenChat = () => {
+    chatSheetRef.current?.present();
+  };
+
+  const handleSendChatMessage = () => {
+    const text = chatInput.trim();
+    if (!text) return;
+    setChatMessages(prev => [...prev, { id: generateMessageId(), text, sender: 'user' }]);
+    setChatInput('');
+    setTimeout(() => {
+      const reply =
+        FAKE_BOT_REPLIES[Math.floor(Math.random() * FAKE_BOT_REPLIES.length)];
+      setChatMessages(prev => [
+        ...prev,
+        { id: generateMessageId(), text: reply, sender: 'bot' },
+      ]);
+    }, 600);
   };
 
   if (!note) {
@@ -143,33 +246,224 @@ function EditorScreen() {
           style={styles.saveButton}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
-          <Text style={styles.saveText}>
-            {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : 'Save'}
+          <Text
+            style={[
+              styles.saveText,
+              saveState === 'error' && styles.saveTextError,
+            ]}
+          >
+            {saveState === 'saving'
+              ? 'Saving…'
+              : saveState === 'saved'
+              ? 'Saved'
+              : saveState === 'error'
+              ? 'Retry save'
+              : 'Save'}
           </Text>
         </TouchableOpacity>
       </View>
 
-      <RichToolbar
-        editor={richText}
-        style={styles.toolbar}
-        iconTint={colors.textMuted}
-        selectedIconTint={colors.primary}
-        disabledIconTint={colors.border}
-        actions={[
-          actions.setBold,
-          actions.setItalic,
-          actions.setUnderline,
-          actions.insertBulletsList,
-          actions.insertOrderedList,
-          actions.undo,
-          actions.redo,
-        ]}
-      />
+      <View style={styles.toolbarRow}>
+        <TouchableOpacity
+          onPress={() => setHeadingMenuVisible(true)}
+          style={styles.headingButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.headingButtonText}>¶</Text>
+          <Text style={styles.headingButtonCaret}>▾</Text>
+        </TouchableOpacity>
+        <RichToolbar
+          editor={richText}
+          style={styles.toolbar}
+          iconTint={colors.textMuted}
+          selectedIconTint={colors.primary}
+          disabledIconTint={colors.border}
+          actions={[
+            actions.setBold,
+            actions.setItalic,
+            actions.setUnderline,
+            actions.insertBulletsList,
+            actions.insertOrderedList,
+            actions.undo,
+            actions.redo,
+          ]}
+        />
+      </View>
+
+      <View style={styles.toolbarRow}>
+        <TouchableOpacity
+          onPress={() => setTablePopupVisible(true)}
+          style={styles.aiButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.aiButtonIcon}>▦</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={handleInsertFakeSentence}
+          style={styles.aiButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.aiButtonIcon}>✨</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={handleInsertImage}
+          style={styles.aiButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.aiButtonIcon}>🖼️</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={handleOpenChat}
+          style={styles.aiButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Text style={styles.aiButtonIcon}>💬</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Modal
+        visible={headingMenuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setHeadingMenuVisible(false)}
+      >
+        <Pressable
+          style={styles.dropdownBackdrop}
+          onPress={() => setHeadingMenuVisible(false)}
+        >
+          <View
+            style={[
+              styles.headingMenu,
+              { top: insets.top + HEADER_HEIGHT + TOOLBAR_HEIGHT },
+            ]}
+          >
+            {HEADING_OPTIONS.map((option, index) => (
+              <TouchableOpacity
+                key={option.action}
+                style={[
+                  styles.headingMenuItem,
+                  index === HEADING_OPTIONS.length - 1 &&
+                    styles.headingMenuItemLast,
+                ]}
+                onPress={() => handleSelectHeading(option.action)}
+              >
+                <Text style={styles.headingMenuItemText}>{option.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={tablePopupVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setTablePopupVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setTablePopupVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Insert table</Text>
+            <View style={styles.modalRow}>
+              <View style={styles.modalField}>
+                <Text style={styles.modalLabel}>Rows</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  value={tableRows}
+                  onChangeText={setTableRows}
+                  keyboardType="number-pad"
+                  placeholder="2"
+                  placeholderTextColor={colors.textMuted}
+                />
+              </View>
+              <View style={styles.modalField}>
+                <Text style={styles.modalLabel}>Columns</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  value={tableColumns}
+                  onChangeText={setTableColumns}
+                  keyboardType="number-pad"
+                  placeholder="2"
+                  placeholderTextColor={colors.textMuted}
+                />
+              </View>
+            </View>
+            <TouchableOpacity
+              style={styles.modalCreateButton}
+              onPress={handleCreateTable}
+            >
+              <Text style={styles.modalCreateText}>Create</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalCancel}
+              onPress={() => setTablePopupVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <BottomSheetModal
+        ref={chatSheetRef}
+        index={0}
+        snapPoints={CHAT_SNAP_POINTS}
+        enableDynamicSizing={false}
+        enablePanDownToClose
+        keyboardBehavior="extend"
+        keyboardBlurBehavior="restore"
+        android_keyboardInputMode="adjustResize"
+        backgroundStyle={styles.chatSheetBackground}
+        handleIndicatorStyle={styles.chatSheetHandle}
+      >
+        <BottomSheetView style={styles.chatContainer}>
+          <Text style={styles.chatTitle}>Chat</Text>
+          <BottomSheetScrollView
+            ref={chatScrollRef}
+            style={styles.chatScrollView}
+            contentContainerStyle={styles.chatBody}
+          >
+            {chatMessages.map(message => (
+              <View
+                key={message.id}
+                style={[
+                  styles.chatBubble,
+                  message.sender === 'user'
+                    ? styles.chatBubbleUser
+                    : styles.chatBubbleBot,
+                ]}
+              >
+                <Text style={styles.chatBubbleText}>{message.text}</Text>
+              </View>
+            ))}
+          </BottomSheetScrollView>
+          <View style={styles.chatInputRow}>
+            <BottomSheetTextInput
+              style={styles.chatInput}
+              value={chatInput}
+              onChangeText={setChatInput}
+              placeholder="Message..."
+              placeholderTextColor={colors.textMuted}
+              onSubmitEditing={handleSendChatMessage}
+              returnKeyType="send"
+            />
+            <TouchableOpacity
+              onPress={handleSendChatMessage}
+              style={styles.chatSendButton}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.chatSendIcon}>➤</Text>
+            </TouchableOpacity>
+          </View>
+        </BottomSheetView>
+      </BottomSheetModal>
 
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={insets.top + HEADER_HEIGHT + TOOLBAR_HEIGHT}
+        keyboardVerticalOffset={insets.top + HEADER_HEIGHT + TOOLBAR_HEIGHT * 2}
       >
         <RichEditor
           ref={richText}
@@ -233,6 +527,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
   },
+  saveTextError: {
+    color: '#FF453A',
+  },
   container: {
     flex: 1,
     overflow: 'hidden',
@@ -240,11 +537,219 @@ const styles = StyleSheet.create({
   editor: {
     flex: 1,
   },
-  toolbar: {
+  toolbarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     height: TOOLBAR_HEIGHT,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+  },
+  toolbar: {
+    flex: 1,
+    height: TOOLBAR_HEIGHT,
+    backgroundColor: colors.surface,
+  },
+  aiButton: {
+    width: 44,
+    height: TOOLBAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border,
+  },
+  aiButtonIcon: {
+    fontSize: 18,
+  },
+  headingButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    height: TOOLBAR_HEIGHT,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  headingButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textMuted,
+    marginRight: 4,
+  },
+  headingButtonCaret: {
+    fontSize: 10,
+    color: colors.textMuted,
+  },
+  dropdownBackdrop: {
+    flex: 1,
+  },
+  headingMenu: {
+    position: 'absolute',
+    left: 8,
+    width: 150,
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  headingMenuItem: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  headingMenuItemLast: {
+    borderBottomWidth: 0,
+  },
+  headingMenuItemText: {
+    fontSize: 15,
+    color: colors.text,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 16,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  modalRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  modalField: {
+    flex: 1,
+  },
+  modalLabel: {
+    fontSize: 13,
+    color: colors.textMuted,
+    marginBottom: 6,
+  },
+  modalInput: {
+    height: 44,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    color: colors.text,
+    fontSize: 16,
+  },
+  modalCreateButton: {
+    marginTop: 20,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCreateText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.background,
+  },
+  modalCancel: {
+    marginTop: 8,
+    paddingVertical: 10,
+  },
+  modalCancelText: {
+    fontSize: 15,
+    color: colors.textMuted,
+    textAlign: 'center',
+    fontWeight: '600',
+  },
+  chatSheetBackground: {
+    backgroundColor: colors.surface,
+  },
+  chatSheetHandle: {
+    backgroundColor: colors.border,
+  },
+  chatContainer: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  chatTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: colors.text,
+    textAlign: 'center',
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: 12,
+  },
+  chatScrollView: {
+    flex: 1,
+  },
+  chatBody: {
+    paddingBottom: 12,
+    gap: 8,
+  },
+  chatBubble: {
+    maxWidth: '80%',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  chatBubbleUser: {
+    alignSelf: 'flex-end',
+    backgroundColor: colors.primary,
+  },
+  chatBubbleBot: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chatBubbleText: {
+    fontSize: 15,
+    color: colors.text,
+  },
+  chatInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  chatInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    paddingHorizontal: 16,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    color: colors.text,
+    fontSize: 15,
+  },
+  chatSendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatSendIcon: {
+    fontSize: 18,
+    color: colors.background,
   },
 });
 

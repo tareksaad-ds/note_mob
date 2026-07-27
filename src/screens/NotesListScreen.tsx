@@ -3,6 +3,8 @@ import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
+  Modal,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -11,8 +13,13 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createNote, deleteNote, getNotes } from '../data/notesStore';
-import { Note } from '../data/notes';
+import { EditorType, Note } from '../data/notes';
 import colors from '../theme/colors';
+
+const EDITOR_SCREEN: Record<EditorType, string> = {
+  pell: 'Editor',
+  tentap: 'TenTapEditor',
+};
 
 function stripHtml(html: string): string {
   return html
@@ -34,6 +41,7 @@ function NotesListScreen() {
   const insets = useSafeAreaInsets();
   const [notes, setNotes] = useState<Note[]>([]);
   const [query, setQuery] = useState('');
+  const [pickerVisible, setPickerVisible] = useState(false);
 
   const loadNotes = useCallback(() => {
     getNotes().then(all => {
@@ -57,9 +65,14 @@ function NotesListScreen() {
     );
   }, [notes, query]);
 
-  const handleCreate = async () => {
-    const note = await createNote();
-    navigation.navigate('Editor', { noteId: note.id });
+  const handleCreate = () => {
+    setPickerVisible(true);
+  };
+
+  const handlePickEditor = async (editorType: EditorType) => {
+    setPickerVisible(false);
+    const note = await createNote(editorType);
+    navigation.navigate(EDITOR_SCREEN[editorType], { noteId: note.id });
   };
 
   const handleDelete = (note: Note) => {
@@ -113,7 +126,9 @@ function NotesListScreen() {
           <TouchableOpacity
             style={styles.card}
             onPress={() =>
-              navigation.navigate('Editor', { noteId: item.id })
+              navigation.navigate(EDITOR_SCREEN[item.editorType], {
+                noteId: item.id,
+              })
             }
             onLongPress={() => handleDelete(item)}
           >
@@ -127,6 +142,46 @@ function NotesListScreen() {
           </TouchableOpacity>
         )}
       />
+
+      <Modal
+        visible={pickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setPickerVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Choose an editor</Text>
+            <TouchableOpacity
+              style={styles.modalOption}
+              onPress={() => handlePickEditor('pell')}
+            >
+              <Text style={styles.modalOptionTitle}>Pell Editor</Text>
+              <Text style={styles.modalOptionSubtitle}>
+                The classic rich text editor
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modalOption, styles.modalOptionLast]}
+              onPress={() => handlePickEditor('tentap')}
+            >
+              <Text style={styles.modalOptionTitle}>TenTap Editor</Text>
+              <Text style={styles.modalOptionSubtitle}>
+                A modern Tiptap-based editor
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalCancel}
+              onPress={() => setPickerVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -209,6 +264,64 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 14,
     color: colors.textMuted,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
+    textAlign: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  modalOption: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  modalOptionLast: {
+    borderBottomWidth: 0,
+  },
+  modalOptionTitle: {
+    fontSize: 16,
+    color: colors.primary,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  modalOptionSubtitle: {
+    fontSize: 12,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  modalCancel: {
+    paddingVertical: 14,
+    borderTopWidth: 8,
+    borderTopColor: colors.background,
+  },
+  modalCancelText: {
+    fontSize: 16,
+    color: colors.textMuted,
+    textAlign: 'center',
+    fontWeight: '600',
   },
 });
 
