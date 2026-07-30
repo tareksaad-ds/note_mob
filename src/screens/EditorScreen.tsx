@@ -1,8 +1,10 @@
 import {
+  BottomSheetFooter,
   BottomSheetModal,
   BottomSheetScrollView,
   BottomSheetTextInput,
   BottomSheetView,
+  type BottomSheetFooterProps,
   type BottomSheetScrollViewMethods,
 } from '@gorhom/bottom-sheet';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -25,6 +27,13 @@ import {
   RichEditor,
   RichToolbar,
 } from 'react-native-pell-rich-editor';
+import ColorPicker, {
+  Panel1,
+  HueSlider,
+  Preview,
+} from 'reanimated-color-picker';
+import type { ColorFormatsObject } from 'reanimated-color-picker';
+import ImagePicker from 'react-native-image-crop-picker';
 import { getNote, saveNote } from '../data/notesStore';
 import { Note } from '../data/notes';
 import colors from '../theme/colors';
@@ -36,8 +45,6 @@ const SAVED_LABEL_DURATION = 1500;
 const FAKE_AI_SENTENCE =
   'Now you added a new sentence using fake ai thank you hehehe';
 const MAX_TABLE_SIZE = 20;
-const SAMPLE_IMAGE_URI =
-  Image.resolveAssetSource(require('../assets/sample-image.png')).uri;
 const CHAT_SNAP_POINTS = ['60%', '90%'];
 const FAKE_BOT_REPLIES = [
   "That's a great point! (I'm just a fake bot for now)",
@@ -46,15 +53,95 @@ const FAKE_BOT_REPLIES = [
   'Got it — added to my imaginary knowledge base.',
 ];
 
-const HEADING_OPTIONS: { label: string; action: string }[] = [
-  { label: 'Paragraph', action: actions.setParagraph },
-  { label: 'Heading 1', action: actions.heading1 },
-  { label: 'Heading 2', action: actions.heading2 },
-  { label: 'Heading 3', action: actions.heading3 },
+const HEADING_OPTIONS: { label: string; shortLabel: string; action: string }[] = [
+  { label: 'Paragraph', shortLabel: 'P', action: actions.setParagraph },
+  { label: 'Heading 1', shortLabel: 'H1', action: actions.heading1 },
+  { label: 'Heading 2', shortLabel: 'H2', action: actions.heading2 },
+  { label: 'Heading 3', shortLabel: 'H3', action: actions.heading3 },
 ];
+
+const HEADING_SHORT_LABELS: Record<string, string> = HEADING_OPTIONS.reduce(
+  (map, option) => ({ ...map, [option.action]: option.shortLabel }),
+  {},
+);
+
+type ImageOrientation = 'portrait' | 'landscape';
+
+const IMAGE_DIMENSIONS: Record<ImageOrientation, { width: number; height: number }> = {
+  portrait: { width: 1080, height: 1920 },
+  landscape: { width: 1920, height: 1080 },
+};
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 type ChatMessage = { id: string; text: string; sender: 'user' | 'bot' };
+
+const STICKY_TEXT_COLOR_TAGS =
+  "'LI','P','DIV','TD','TH','TR','TABLE','UL','OL','BLOCKQUOTE','H1','H2','H3'";
+
+// Keeps a "current typing color" alive across new paragraphs, list items and
+// table cells by coloring the container element itself (not just the typed
+// span), so anything typed inside it inherits the color until it's changed.
+const STICKY_TEXT_COLOR_INIT_SCRIPT = `
+(function () {
+  if (window.__ntStickyInit) return true;
+  window.__ntStickyInit = true;
+  window.__ntStickyColor = null;
+  document.execCommand('styleWithCSS', false, true);
+
+  var paintableTags = [${STICKY_TEXT_COLOR_TAGS}];
+
+  function paint(el) {
+    if (!window.__ntStickyColor || el.nodeType !== 1) return;
+    if (paintableTags.indexOf(el.tagName) !== -1) {
+      el.style.color = window.__ntStickyColor;
+    }
+  }
+
+  var root = document.getElementById('editor');
+  if (root) {
+    var observer = new MutationObserver(function (mutations) {
+      if (!window.__ntStickyColor) return;
+      mutations.forEach(function (mutation) {
+        mutation.addedNodes.forEach(function (node) {
+          if (node.nodeType !== 1) return;
+          paint(node);
+          var descendants = node.querySelectorAll
+            ? node.querySelectorAll(paintableTags.join(','))
+            : [];
+          for (var i = 0; i < descendants.length; i++) paint(descendants[i]);
+        });
+      });
+    });
+    observer.observe(root, { childList: true, subtree: true });
+  }
+
+  window.__ntSetStickyColor = function (color) {
+    window.__ntStickyColor = color;
+    document.execCommand('styleWithCSS', false, true);
+    document.execCommand('foreColor', false, color);
+
+    var selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      var node = selection.getRangeAt(0).startContainer;
+      var el = node.nodeType === 1 ? node : node.parentElement;
+      while (el && el !== root && el !== document.body) {
+        if (paintableTags.indexOf(el.tagName) !== -1) {
+          el.style.color = color;
+          break;
+        }
+        el = el.parentElement;
+      }
+    }
+  };
+  true;
+})();
+`;
+
+function buildSetStickyColorScript(color: string): string {
+  return `window.__ntSetStickyColor && window.__ntSetStickyColor(${JSON.stringify(
+    color,
+  )}); true;`;
+}
 
 function buildTableHtml(rows: number, columns: number): string {
   const cell = '<td>&nbsp;</td>';
@@ -81,6 +168,10 @@ function EditorScreen() {
   const [tableRows, setTableRows] = useState('2');
   const [tableColumns, setTableColumns] = useState('2');
   const [headingMenuVisible, setHeadingMenuVisible] = useState(false);
+  const [headingLabel, setHeadingLabel] = useState('P');
+  const [colorPickerVisible, setColorPickerVisible] = useState(false);
+  const [selectedColor, setSelectedColor] = useState(colors.text);
+  const [imageOrientationVisible, setImageOrientationVisible] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -122,6 +213,14 @@ function EditorScreen() {
   useEffect(() => {
     chatScrollRef.current?.scrollToEnd({ animated: true });
   }, [chatMessages]);
+
+  useEffect(() => {
+    richText.current?.registerToolbar((items: (string | { type: string })[]) => {
+      const names = items.map(item => (typeof item === 'string' ? item : item.type));
+      const active = names.find(name => HEADING_SHORT_LABELS[name]);
+      setHeadingLabel(active ? HEADING_SHORT_LABELS[active] : 'P');
+    });
+  }, []);
 
   const flushSave = useCallback(async () => {
     if (autosaveTimer.current) {
@@ -189,11 +288,42 @@ function EditorScreen() {
 
   const handleSelectHeading = (action: string) => {
     richText.current?.sendAction(action, 'result');
+    setHeadingLabel(HEADING_SHORT_LABELS[action] ?? 'P');
     setHeadingMenuVisible(false);
   };
 
-  const handleInsertImage = () => {
-    richText.current?.insertImage(SAMPLE_IMAGE_URI);
+
+  const handleColorPickerComplete = (result: ColorFormatsObject) => {
+    setSelectedColor(result.hex);
+  };
+
+  const handleEditorReady = useCallback(() => {
+    richText.current?.injectJavascript(STICKY_TEXT_COLOR_INIT_SCRIPT);
+  }, []);
+
+  const handleApplyTextColor = () => {
+    richText.current?.injectJavascript(buildSetStickyColorScript(selectedColor));
+    setColorPickerVisible(false);
+  };
+
+  const handlePickImage = async (orientation: ImageOrientation) => {
+    setImageOrientationVisible(false);
+    const { width, height } = IMAGE_DIMENSIONS[orientation];
+    try {
+      const image = await ImagePicker.openPicker({
+        width,
+        height,
+        cropping: true,
+        mediaType: 'photo',
+        compressImageQuality: 0.8,
+        includeBase64: true,
+      });
+      richText.current?.insertImage(`data:${image.mime};base64,${image.data}`);
+    } catch (error: any) {
+      if (error?.code !== 'E_PICKER_CANCELLED') {
+        console.warn('Failed to pick image', error);
+      }
+    }
   };
 
   const handleOpenChat = () => {
@@ -214,6 +344,32 @@ function EditorScreen() {
       ]);
     }, 600);
   };
+
+  const renderChatFooter = useCallback(
+    (props: BottomSheetFooterProps) => (
+      <BottomSheetFooter {...props} bottomInset={insets.bottom}>
+        <View style={styles.chatInputRow}>
+          <BottomSheetTextInput
+            style={styles.chatInput}
+            value={chatInput}
+            onChangeText={setChatInput}
+            placeholder="Message..."
+            placeholderTextColor={colors.textMuted}
+            onSubmitEditing={handleSendChatMessage}
+            returnKeyType="send"
+          />
+          <TouchableOpacity
+            onPress={handleSendChatMessage}
+            style={styles.chatSendButton}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={styles.chatSendIcon}>➤</Text>
+          </TouchableOpacity>
+        </View>
+      </BottomSheetFooter>
+    ),
+    [chatInput, handleSendChatMessage, insets.bottom],
+  );
 
   if (!note) {
     return <View style={styles.screen} />;
@@ -269,7 +425,7 @@ function EditorScreen() {
           style={styles.headingButton}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
-          <Text style={styles.headingButtonText}>¶</Text>
+          <Text style={styles.headingButtonText}>{headingLabel}</Text>
           <Text style={styles.headingButtonCaret}>▾</Text>
         </TouchableOpacity>
         <RichToolbar
@@ -282,11 +438,16 @@ function EditorScreen() {
             actions.setBold,
             actions.setItalic,
             actions.setUnderline,
+            actions.alignLeft,
+            actions.alignCenter,
+            actions.alignRight,
+            actions.table,
             actions.insertBulletsList,
             actions.insertOrderedList,
-            actions.undo,
-            actions.redo,
+            actions.insertLink,
+            actions.insertImage,
           ]}
+          onPressAddImage={() => setImageOrientationVisible(true)}
         />
       </View>
 
@@ -306,18 +467,18 @@ function EditorScreen() {
           <Text style={styles.aiButtonIcon}>✨</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          onPress={handleInsertImage}
-          style={styles.aiButton}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <Text style={styles.aiButtonIcon}>🖼️</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
           onPress={handleOpenChat}
           style={styles.aiButton}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <Text style={styles.aiButtonIcon}>💬</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setColorPickerVisible(true)}
+          style={styles.aiButton}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <View style={[styles.colorButtonSwatch, { backgroundColor: selectedColor }]} />
         </TouchableOpacity>
       </View>
 
@@ -351,6 +512,40 @@ function EditorScreen() {
               </TouchableOpacity>
             ))}
           </View>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={imageOrientationVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setImageOrientationVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setImageOrientationVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Image orientation</Text>
+            <TouchableOpacity
+              style={styles.modalCreateButton}
+              onPress={() => handlePickImage('portrait')}
+            >
+              <Text style={styles.modalCreateText}>Portrait (9:16)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modalCreateButton, styles.modalSecondaryButton]}
+              onPress={() => handlePickImage('landscape')}
+            >
+              <Text style={styles.modalSecondaryButtonText}>Landscape (16:9)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalCancel}
+              onPress={() => setImageOrientationVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </Pressable>
         </Pressable>
       </Modal>
 
@@ -406,6 +601,43 @@ function EditorScreen() {
         </Pressable>
       </Modal>
 
+      <Modal
+        visible={colorPickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setColorPickerVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setColorPickerVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Text color</Text>
+            <ColorPicker
+              value={selectedColor}
+              onCompleteJS={handleColorPickerComplete}
+              style={styles.colorPicker}
+            >
+              <Preview style={styles.colorPreview} />
+              <Panel1 style={styles.colorPanel} />
+              <HueSlider style={styles.colorHueSlider} />
+            </ColorPicker>
+            <TouchableOpacity
+              style={styles.modalCreateButton}
+              onPress={handleApplyTextColor}
+            >
+              <Text style={styles.modalCreateText}>Apply</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalCancel}
+              onPress={() => setColorPickerVisible(false)}
+            >
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       <BottomSheetModal
         ref={chatSheetRef}
         index={0}
@@ -417,6 +649,7 @@ function EditorScreen() {
         android_keyboardInputMode="adjustResize"
         backgroundStyle={styles.chatSheetBackground}
         handleIndicatorStyle={styles.chatSheetHandle}
+        footerComponent={renderChatFooter}
       >
         <BottomSheetView style={styles.chatContainer}>
           <Text style={styles.chatTitle}>Chat</Text>
@@ -439,24 +672,6 @@ function EditorScreen() {
               </View>
             ))}
           </BottomSheetScrollView>
-          <View style={styles.chatInputRow}>
-            <BottomSheetTextInput
-              style={styles.chatInput}
-              value={chatInput}
-              onChangeText={setChatInput}
-              placeholder="Message..."
-              placeholderTextColor={colors.textMuted}
-              onSubmitEditing={handleSendChatMessage}
-              returnKeyType="send"
-            />
-            <TouchableOpacity
-              onPress={handleSendChatMessage}
-              style={styles.chatSendButton}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Text style={styles.chatSendIcon}>➤</Text>
-            </TouchableOpacity>
-          </View>
         </BottomSheetView>
       </BottomSheetModal>
 
@@ -473,6 +688,9 @@ function EditorScreen() {
           placeholder="Start typing your note..."
           initialContentHTML={content}
           onChange={handleContentChange}
+          defaultParagraphSeparator="p"
+          styleWithCSS
+          editorInitializedCallback={handleEditorReady}
           editorStyle={{
             backgroundColor: colors.background,
             color: colors.text,
@@ -560,6 +778,29 @@ const styles = StyleSheet.create({
   },
   aiButtonIcon: {
     fontSize: 18,
+  },
+  colorButtonSwatch: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  colorPicker: {
+    width: '100%',
+    gap: 16,
+  },
+  colorPreview: {
+    height: 40,
+    borderRadius: 10,
+  },
+  colorPanel: {
+    height: 160,
+    borderRadius: 10,
+  },
+  colorHueSlider: {
+    height: 24,
+    borderRadius: 12,
   },
   headingButton: {
     flexDirection: 'row',
@@ -663,6 +904,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.background,
   },
+  modalSecondaryButton: {
+    marginTop: 10,
+    backgroundColor: colors.surfaceAlt,
+  },
+  modalSecondaryButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.text,
+  },
   modalCancel: {
     marginTop: 8,
     paddingVertical: 10,
@@ -697,7 +947,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   chatBody: {
-    paddingBottom: 12,
+    paddingBottom: 80,
     gap: 8,
   },
   chatBubble: {
@@ -724,7 +974,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    paddingHorizontal: 16,
     paddingVertical: 12,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
